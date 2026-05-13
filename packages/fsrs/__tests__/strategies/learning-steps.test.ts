@@ -207,8 +207,9 @@ describe('integrated into FSRS', () => {
 
     expect(record[Rating.Easy].card.learning_steps).toEqual(0)
     expect(dateDiffInDays(now, record[Rating.Easy].card.due)).toEqual(
-      Math.floor(default_w[3])
+      record[Rating.Easy].card.scheduled_days
     )
+    expect(record[Rating.Easy].card.scheduled_days).toBeGreaterThan(0)
   })
 
   describe('Hardcoded learning steps', () => {
@@ -272,8 +273,9 @@ describe('integrated into FSRS', () => {
       )
       expect(record[Rating.Easy].card.learning_steps).toEqual(0)
       expect(dateDiffInDays(now, record[Rating.Easy].card.due)).toBe(
-        Math.floor(default_w[3])
+        record[Rating.Easy].card.scheduled_days
       )
+      expect(record[Rating.Easy].card.scheduled_days).toBeGreaterThan(0)
       // learning
       card = record[Rating.Good].card
       now = card.due

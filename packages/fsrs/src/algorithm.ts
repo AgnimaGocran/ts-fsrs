@@ -9,53 +9,60 @@ import {
   Rating,
 } from './models'
 import type { int } from './types'
-/**
- * $$\text{decay} = -w_{20}$$
- *
- * $$\text{factor} = e^{\frac{\ln 0.9}{\text{decay}}} - 1$$
- */
-export const computeDecayFactor = (
-  decayOrParams: number | number[] | readonly number[]
-) => {
-  const decay =
-    typeof decayOrParams === 'number' ? -decayOrParams : -decayOrParams[20]
-  const factor = Math.exp(Math.pow(decay, -1) * Math.log(0.9)) - 1.0
-  return { decay, factor: roundTo(factor, 8) }
-}
 
 /**
- * The formula used is :
- * $$R(t,S) = (1 + \text{FACTOR} \times \frac{t}{9 \cdot S})^{\text{DECAY}}$$
- * @param {number} decay - The decay factor, decay should be greater than or equal to 0.1 and less than or equal to 0.8.
- * @param {number} elapsed_days t days since the last review
- * @param {number} stability Stability (interval when R=90%)
- * @return {number} r Retrievability (probability of recall)
+ * FSRS-7 forgetting curve: a stability-weighted mixture of two power-law retention curves.
+ *
+ * $$R(t,S) = \frac{w_1(S) \cdot R_1(t,S) + w_2(S) \cdot R_2(t,S)}{w_1(S) + w_2(S)}$$
+ *
+ * where each component follows a power law:
+ * $$R_i(t,S) = \left(1 + \left(\text{base}_i^{1/\text{decay}_i} - 1\right) \cdot \frac{t}{S}\right)^{\text{decay}_i}$$
+ *
+ * and the stability-dependent mixing weights are:
+ * $$w_1(S) = \text{bw}_1 \cdot S^{-\text{swp}_1}, \quad w_2(S) = \text{bw}_2 \cdot S^{\text{swp}_2}$$
+ *
+ * Parameters are taken from w[27..34]:
+ * decay1 = -w[27], decay2 = -w[28], base1 = w[29], base2 = w[30],
+ * bw1 = w[31], bw2 = w[32], swp1 = w[33], swp2 = w[34]
+ *
+ * @param params Full FSRS-7 parameter array (length 35)
+ * @param elapsed_days t — days since last review
+ * @param stability S — memory stability
+ * @return R — retrievability (probability of recall)
  */
 export function forgetting_curve(
-  decay: number,
-  elapsed_days: number,
-  stability: number
-): number
-export function forgetting_curve(
-  parameters: number[] | readonly number[],
-  elapsed_days: number,
-  stability: number
-): number
-export function forgetting_curve(
-  decayOrParams: number | number[] | readonly number[],
+  params: number[] | readonly number[],
   elapsed_days: number,
   stability: number
 ): number {
-  const { decay, factor } = computeDecayFactor(decayOrParams)
-  return roundTo(Math.pow(1 + (factor * elapsed_days) / stability, decay), 8)
+  const decay1 = -params[27]
+  const decay2 = -params[28]
+  const base1 = params[29]
+  const base2 = params[30]
+  const bw1 = params[31]
+  const bw2 = params[32]
+  const swp1 = params[33]
+  const swp2 = params[34]
+
+  const tOverS = elapsed_days / stability
+
+  const factor1 = Math.pow(base1, 1 / decay1) - 1
+  const R1 = Math.pow(1 + factor1 * tOverS, decay1)
+
+  const factor2 = Math.pow(base2, 1 / decay2) - 1
+  const R2 = Math.pow(1 + factor2 * tOverS, decay2)
+
+  const w1 = bw1 * Math.pow(stability, -swp1)
+  const w2 = bw2 * Math.pow(stability, swp2)
+
+  return roundTo((w1 * R1 + w2 * R2) / (w1 + w2), 8)
 }
 
 /**
- * @see https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm#fsrs-45
+ * @see https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm
  */
 export class FSRSAlgorithm {
   protected param!: FSRSParameters
-  protected intervalModifier!: number
   protected _seed?: string
 
   constructor(params: Partial<FSRSParameters>) {
@@ -63,33 +70,11 @@ export class FSRSAlgorithm {
       generatorParameters(params),
       this.params_handler_proxy()
     )
-    this.intervalModifier = this.calculate_interval_modifier(
-      this.param.request_retention
-    )
     this.forgetting_curve = forgetting_curve.bind(this, this.param.w)
-  }
-
-  get interval_modifier(): number {
-    return this.intervalModifier
   }
 
   set seed(seed: string) {
     this._seed = seed
-  }
-
-  /**
-   * @see https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm#fsrs-5
-   *
-   * The formula used is: $$I(r,s) = (r^{\frac{1}{DECAY}} - 1) / FACTOR \times s$$
-   * @param request_retention 0<request_retention<=1,Requested retention rate
-   * @throws {Error} Requested retention rate should be in the range (0,1]
-   */
-  calculate_interval_modifier(request_retention: number): number {
-    if (request_retention <= 0 || request_retention > 1) {
-      throw new Error('Requested retention rate should be in the range (0,1]')
-    }
-    const { decay, factor } = computeDecayFactor(this.param.w)
-    return roundTo((Math.pow(request_retention, 1 / decay) - 1) / factor, 8)
   }
 
   /**
@@ -115,20 +100,13 @@ export class FSRSAlgorithm {
         prop: keyof FSRSParameters,
         value: FSRSParameters[keyof FSRSParameters]
       ) {
-        if (prop === 'request_retention' && Number.isFinite(value)) {
-          _this.intervalModifier = _this.calculate_interval_modifier(
-            Number(value)
-          )
-        } else if (prop === 'w') {
+        if (prop === 'w') {
           value = migrateParameters(
             value as FSRSParameters['w'],
             target.relearning_steps.length,
             target.enable_short_term
           )
           _this.forgetting_curve = forgetting_curve.bind(this, value)
-          _this.intervalModifier = _this.calculate_interval_modifier(
-            Number(target.request_retention)
-          )
         }
         Reflect.set(target, prop, value)
         return true
@@ -146,25 +124,16 @@ export class FSRSAlgorithm {
   }
 
   /**
-   * The formula used is :
-   * $$ S_0(G) = w_{G-1}$$
-   * $$S_0 = \max \lbrace S_0,0.1\rbrace $$
-
-   * @param g Grade (rating at Anki) [1.again,2.hard,3.good,4.easy]
-   * @return Stability (interval when R=90%)
+   * $$S_0(G) = w_{G-1}, \quad S_0 = \max(S_0, 0.1)$$
+   * @param g Grade [1.Again, 2.Hard, 3.Good, 4.Easy]
    */
   init_stability(g: Grade): number {
-    return Math.max(this.param.w[g - 1], 0.1)
+    return Math.max(this.param.w[g - 1], S_MIN)
   }
 
   /**
-   * The formula used is :
-   * $$D_0(G) = w_4 - e^{(G-1) \cdot w_5} + 1 $$
-   * $$D_0 = \min \lbrace \max \lbrace D_0(G),1 \rbrace,10 \rbrace$$
-   * where the $$D_0(1)=w_4$$ when the first rating is good.
-   *
-   * @param {Grade} g Grade (rating at Anki) [1.again,2.hard,3.good,4.easy]
-   * @return {number} Difficulty $$D \in [1,10]$$
+   * $$D_0(G) = w_4 - e^{(G-1) \cdot w_5} + 1$$
+   * @param g Grade [1.Again, 2.Hard, 3.Good, 4.Easy]
    */
   init_difficulty(g: Grade): number {
     const w = this.param.w
@@ -173,14 +142,13 @@ export class FSRSAlgorithm {
   }
 
   /**
-   * If fuzzing is disabled or ivl is less than 2.5, it returns the original interval.
-   * @param {number} ivl - The interval to be fuzzed.
-   * @param {number} elapsed_days t days since the last review
-   * @return {number} - The fuzzed interval.
-   **/
+   * If fuzzing is disabled or ivl is less than 2.5, returns the original interval.
+   * @param ivl The interval to be fuzzed
+   * @param elapsed_days Days since last review
+   */
   apply_fuzz(ivl: number, elapsed_days: number): int {
     if (!this.param.enable_fuzz || ivl < 2.5) return Math.round(ivl) as int
-    const generator = alea(this._seed) // I do not want others to directly access the seed externally.
+    const generator = alea(this._seed)
     const fuzz_factor = generator()
     const { min_ivl, max_ivl } = get_fuzz_range(
       ivl,
@@ -191,13 +159,65 @@ export class FSRSAlgorithm {
   }
 
   /**
-   *   @see The formula used is : {@link FSRSAlgorithm.calculate_interval_modifier}
-   *   @param {number} s - Stability (interval when R=90%)
-   *   @param {number} elapsed_days t days since the last review
+   * Finds the interval I such that R(I, s) = request_retention using Newton's
+   * method in log(t) space. Converges in ~8 iterations from t₀ = s.
+   *
+   * The FSRS-7 forgetting curve has no closed-form inverse, so numerical
+   * inversion is required. Working in log-space avoids the overshooting
+   * that occurs with plain Newton in t when |dR/dt| is tiny at large t.
+   *
+   * @param s Stability (interval when R=90%)
+   * @param elapsed_days Days since last review (for fuzz)
    */
   next_interval(s: number, elapsed_days: number): int {
+    const target = this.param.request_retention
+    const w = this.param.w
+
+    const decay1 = -w[27]
+    const decay2 = -w[28]
+    const base1 = w[29]
+    const base2 = w[30]
+    const bw1 = w[31]
+    const bw2 = w[32]
+    const swp1 = w[33]
+    const swp2 = w[34]
+
+    const weight1 = bw1 * Math.pow(s, -swp1)
+    const weight2 = bw2 * Math.pow(s, swp2)
+    const wSum = weight1 + weight2
+
+    const factor1 = Math.pow(base1, 1 / decay1) - 1
+    const factor2 = Math.pow(base2, 1 / decay2) - 1
+
+    const curve = (t: number): number => {
+      const tOverS = t / s
+      const R1 = Math.pow(1 + factor1 * tOverS, decay1)
+      const R2 = Math.pow(1 + factor2 * tOverS, decay2)
+      return (weight1 * R1 + weight2 * R2) / wSum
+    }
+
+    const dcurve = (t: number): number => {
+      const tOverS = t / s
+      const dR1 = (decay1 * factor1) / s * Math.pow(1 + factor1 * tOverS, decay1 - 1)
+      const dR2 = (decay2 * factor2) / s * Math.pow(1 + factor2 * tOverS, decay2 - 1)
+      return (weight1 * dR1 + weight2 * dR2) / wSum
+    }
+
+    let u = Math.log(s)
+    for (let i = 0; i < 12; i++) {
+      const t = Math.exp(u)
+      const R = curve(t)
+      const dRdt = dcurve(t)
+      const du = (R - target) / (dRdt * t)
+      u -= du
+      if (Math.abs(du) < 1e-9) {
+        break
+      }
+    }
+
+    const rawInterval = Math.exp(u)
     const newInterval = Math.min(
-      Math.max(1, Math.round(s * this.intervalModifier)),
+      Math.max(1, Math.round(rawInterval)),
       this.param.maximum_interval
     ) as int
     return this.apply_fuzz(newInterval, elapsed_days)
@@ -211,13 +231,10 @@ export class FSRSAlgorithm {
   }
 
   /**
-   * The formula used is :
-   * $$\text{delta}_d = -w_6 \cdot (g - 3)$$
-   * $$\text{next}_d = D + \text{linear damping}(\text{delta}_d , D)$$
-   * $$D^\prime(D,R) = w_7 \cdot D_0(4) +(1 - w_7) \cdot \text{next}_d$$
-   * @param {number} d Difficulty $$D \in [1,10]$$
-   * @param {Grade} g Grade (rating at Anki) [1.again,2.hard,3.good,4.easy]
-   * @return {number} $$\text{next}_D$$
+   * $$\Delta d = -w_6 \cdot (G - 3)$$
+   * $$D' = 0.01 \cdot D_0(4) + 0.99 \cdot (D + \text{linearDamping}(\Delta d, D))$$
+   * @param d Difficulty D ∈ [1,10]
+   * @param g Grade [1.Again, 2.Hard, 3.Good, 4.Easy]
    */
   next_difficulty(d: number, g: Grade): number {
     const delta_d = -this.param.w[6] * (g - 3)
@@ -230,102 +247,72 @@ export class FSRSAlgorithm {
   }
 
   /**
-   * The formula used is :
-   * $$w_7 \cdot \text{init} +(1 - w_7) \cdot \text{current}$$
-   * @param {number} init $$w_2 : D_0(3) = w_2 + (R-2) \cdot w_3= w_2$$
-   * @param {number} current $$D - w_6 \cdot (R - 2)$$
-   * @return {number} difficulty
+   * In FSRS-7, mean reversion uses hardcoded coefficients 0.01/0.99.
+   * $$\text{MR}(\text{init}, \text{current}) = 0.01 \cdot \text{init} + 0.99 \cdot \text{current}$$
    */
   mean_reversion(init: number, current: number): number {
-    const w = this.param.w
-    return roundTo(w[7] * init + (1 - w[7]) * current, 8)
+    return roundTo(0.01 * init + 0.99 * current, 8)
   }
 
   /**
-   * The formula used is :
-   * $$S^\prime_r(D,S,R,G) = S\cdot(e^{w_8}\cdot (11-D)\cdot S^{-w_9}\cdot(e^{w_{10}\cdot(1-R)}-1)\cdot w_{15}(\text{if} G=2) \cdot w_{16}(\text{if} G=4)+1)$$
-   * @param {number} d Difficulty D \in [1,10]
-   * @param {number} s Stability (interval when R=90%)
-   * @param {number} r Retrievability (probability of recall)
-   * @param {Grade} g Grade (Rating[0.again,1.hard,2.good,3.easy])
-   * @return {number} S^\prime_r new stability after recall
+   * FSRS-7 long-term recall stability using parameter set w[7..15].
+   * $$\text{SInc} = 1 + e^{w_7 - 1.5} \cdot (11-D) \cdot S^{-w_8} \cdot (e^{(1-R) w_9} - 1) \cdot \text{hard}(w_{14}) \cdot \text{easy}(w_{15})$$
+   * $$S'_r = \max(\text{pls},\ S \cdot \text{SInc})$$
    */
   next_recall_stability(d: number, s: number, r: number, g: Grade): number {
-    const w = this.param.w
-    const hard_penalty = Rating.Hard === g ? w[15] : 1
-    const easy_bound = Rating.Easy === g ? w[16] : 1
-    return roundTo(
-      clamp(
-        s *
-          (1 +
-            Math.exp(w[8]) *
-              (11 - d) *
-              Math.pow(s, -w[9]) *
-              (Math.exp((1 - r) * w[10]) - 1) *
-              hard_penalty *
-              easy_bound),
-        S_MIN,
-        36500.0
-      ),
-      8
-    )
+    return roundTo(clamp(this.calc_stability(d, s, r, g, 7), S_MIN, 36500.0), 8)
   }
 
   /**
-   * The formula used is :
-   * $$S^\prime_f(D,S,R) = w_{11}\cdot D^{-w_{12}}\cdot ((S+1)^{w_{13}}-1) \cdot e^{w_{14}\cdot(1-R)}$$
-   * enable_short_term = true : $$S^\prime_f \in \min \lbrace \max \lbrace S^\prime_f,0.01\rbrace, \frac{S}{e^{w_{17} \cdot w_{18}}} \rbrace$$
-   * enable_short_term = false : $$S^\prime_f \in \min \lbrace \max \lbrace S^\prime_f,0.01\rbrace, S \rbrace$$
-   * @param {number} d Difficulty D \in [1,10]
-   * @param {number} s Stability (interval when R=90%)
-   * @param {number} r Retrievability (probability of recall)
-   * @return {number} S^\prime_f new stability after forgetting
+   * FSRS-7 long-term forget stability (rating=Again) using parameter set w[10..13].
+   * $$\text{pls} = \min\!\left(S,\ w_{10} \cdot D^{-w_{11}} \cdot \left((S+1)^{w_{12}}-1\right) \cdot e^{(1-R) w_{13}}\right)$$
    */
   next_forget_stability(d: number, s: number, r: number): number {
-    const w = this.param.w
     return roundTo(
-      clamp(
-        w[11] *
-          Math.pow(d, -w[12]) *
-          (Math.pow(s + 1, w[13]) - 1) *
-          Math.exp((1 - r) * w[14]),
-        S_MIN,
-        36500.0
-      ),
+      clamp(this.calc_stability(d, s, r, Rating.Again, 7), S_MIN, 36500.0),
       8
     )
   }
 
   /**
-   * The formula used is :
-   * $$S^\prime_s(S,G) = S \cdot e^{w_{17} \cdot (G-3+w_{18})}$$
-   * @param {number} s Stability (interval when R=90%)
-   * @param {Grade} g Grade (Rating[0.again,1.hard,2.good,3.easy])
+   * FSRS-7 short-term stability using parameter set w[16..24].
+   * Same structural formula as long-term but for same-day / intraday reviews.
+   * @param d Difficulty D ∈ [1,10]
+   * @param s Stability
+   * @param r Retrievability
+   * @param g Grade [1.Again, 2.Hard, 3.Good, 4.Easy]
    */
-  next_short_term_stability(s: number, g: Grade): number {
-    const w = this.param.w
-    const sinc = Math.pow(s, -w[19]) * Math.exp(w[17] * (g - 3 + w[18]))
-
-    const maskedSinc = g >= Rating.Hard ? Math.max(sinc, 1.0) : sinc
-    return roundTo(clamp(s * maskedSinc, S_MIN, 36500.0), 8)
+  next_short_term_stability(d: number, s: number, r: number, g: Grade): number {
+    return roundTo(clamp(this.calc_stability(d, s, r, g, 16), S_MIN, 36500.0), 8)
   }
 
   /**
-   * The formula used is :
-   * $$R(t,S) = (1 + \text{FACTOR} \times \frac{t}{9 \cdot S})^{\text{DECAY}}$$
-   * @param {number} elapsed_days t days since the last review
-   * @param {number} stability Stability (interval when R=90%)
-   * @return {number} r Retrievability (probability of recall)
+   * FSRS-7 transition function blending long-term and short-term stability.
+   * $$\alpha(t) = 1 - w_{26} \cdot e^{-w_{25} \cdot t}$$
+   * α → 1 for multi-day reviews (long-term dominant).
+   * α → (1 - w[26]) for same-day reviews (short-term dominant).
+   */
+  transition_function(delta_t: number): number {
+    const w = this.param.w
+    return 1 - w[26] * Math.exp(-w[25] * delta_t)
+  }
+
+  /**
+   * FSRS-7 forgetting curve bound to the current parameter set.
    */
   forgetting_curve: (elapsed_days: number, stability: number) => number
+
   /**
-   * Calculates the next state of memory based on the current state, time elapsed, and grade.
+   * Calculates the next memory state using FSRS-7.
    *
-   * @param memory_state - The current state of memory, which can be null.
-   * @param t - The time elapsed since the last review.
-   * @param {Rating} g Grade (Rating[0.Manual,1.Again,2.Hard,3.Good,4.Easy])
-   * @param r - Optional retrievability value. If not provided, it will be calculated.
-   * @returns The next state of memory with updated difficulty and stability.
+   * For existing cards, computes both long-term and short-term stability
+   * and blends them via the transition function α(t):
+   * $$S' = \alpha(t) \cdot S'_{\text{long}} + (1 - \alpha(t)) \cdot S'_{\text{short}}$$
+   *
+   * @param memory_state Current memory state (null for new cards)
+   * @param t Elapsed days since last review
+   * @param g Grade [0.Manual, 1.Again, 2.Hard, 3.Good, 4.Easy]
+   * @param r Optional pre-computed retrievability
    */
   next_state(
     memory_state: FSRSState | null,
@@ -350,35 +337,89 @@ export class FSRSAlgorithm {
       }
     }
     if (g === 0) {
-      return {
-        difficulty: d,
-        stability: s,
-      }
+      return { difficulty: d, stability: s }
     }
     if (d < 1 || s < S_MIN) {
       throw new Error(
         `Invalid memory state { difficulty: ${d}, stability: ${s} }`
       )
     }
-    const w = this.param.w
+
     r = typeof r === 'number' ? r : this.forgetting_curve(t, s)
-    let new_s: number
-    if (t === 0 && this.param.enable_short_term) {
-      new_s = this.next_short_term_stability(s, g)
-    } else if (g === 1) {
-      const s_after_fail = this.next_forget_stability(d, s, r)
-      let [w_17, w_18] = [0, 0]
-      if (this.param.enable_short_term) {
-        w_17 = w[17]
-        w_18 = w[18]
-      }
-      const next_s_min = s / Math.exp(w_17 * w_18)
-      new_s = clamp(roundTo(next_s_min, 8), S_MIN, s_after_fail)
-    } else {
-      new_s = this.next_recall_stability(d, s, r, g)
-    }
+
+    const new_s_long =
+      g === Rating.Again
+        ? this.next_forget_stability(d, s, r)
+        : this.next_recall_stability(d, s, r, g)
+
+    const new_s_short = this.next_short_term_stability(d, s, r, g)
+
+    const alpha = this.transition_function(t)
+    const new_s = clamp(
+      roundTo(alpha * new_s_long + (1 - alpha) * new_s_short, 8),
+      S_MIN,
+      36500.0
+    )
 
     const new_d = this.next_difficulty(d, g)
     return { difficulty: new_d, stability: new_s }
+  }
+
+  /**
+   * Unified stability calculation for long-term (base=7) and short-term (base=16).
+   *
+   * Failure path (Again):
+   * $$\text{pls} = \min\!\left(S,\ w_{b+3} \cdot D^{-w_{b+4}} \cdot ((S+1)^{w_{b+5}}-1) \cdot e^{(1-R) w_{b+6}}\right)$$
+   *
+   * Success path (Hard/Good/Easy):
+   * $$\text{SInc} = 1 + e^{w_b - 1.5} \cdot (11-D) \cdot S^{-w_{b+1}} \cdot (e^{(1-R) w_{b+2}} - 1) \cdot \text{hard}(w_{b+7}) \cdot \text{easy}(w_{b+8})$$
+   * $$S' = \max(\text{pls},\ S \cdot \text{SInc})$$
+   *
+   * @param base Parameter base index: 7 for long-term, 16 for short-term
+   */
+  private calc_stability(
+    d: number,
+    s: number,
+    r: number,
+    g: number,
+    base: 7 | 16
+  ): number {
+    const w = this.param.w
+
+    const wFailMult = w[base + 3]
+    const wFailDExp = w[base + 4]
+    const wFailSExp = w[base + 5]
+    const wFailRExp = w[base + 6]
+    const wHard = w[base + 7]
+    const wEasy = w[base + 8]
+
+    const pls = Math.min(
+      s,
+      wFailMult *
+        Math.pow(d, -wFailDExp) *
+        (Math.pow(s + 1, wFailSExp) - 1) *
+        Math.exp((1 - r) * wFailRExp)
+    )
+
+    if (g === Rating.Again) {
+      return pls
+    }
+
+    const wSincBase = w[base]
+    const wSincSExp = w[base + 1]
+    const wSincRMult = w[base + 2]
+    const hardPenalty = g === Rating.Hard ? wHard : 1
+    const easyBonus = g === Rating.Easy ? wEasy : 1
+
+    const SInc =
+      1 +
+      Math.exp(wSincBase - 1.5) *
+        (11 - d) *
+        Math.pow(s, -wSincSExp) *
+        (Math.exp((1 - r) * wSincRMult) - 1) *
+        hardPenalty *
+        easyBonus
+
+    return Math.max(pls, s * SInc)
   }
 }

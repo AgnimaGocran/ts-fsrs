@@ -58,9 +58,7 @@ describe('FSRS-5', () => {
       now = card.due
       scheduling_cards = f.repeat(card, now)
     }
-    expect(ivl_history).toEqual([
-      0, 4, 14, 44, 125, 328, 0, 0, 7, 16, 34, 71, 142,
-    ])
+    expect(ivl_history).toEqual([0, 2, 3, 3, 3, 3, 0, 0, 1, 2, 2, 2, 2])
   })
 
   describe('memory state', () => {
@@ -94,13 +92,11 @@ describe('FSRS-5', () => {
     }
     it('memory state[short-term]', () => {
       const f = fsrs({ w, enable_short_term: true })
-      console.debug('memory state[short-term] weight', f.parameters.w)
-      assertMemoryState(f, 'short-term', 48.26549438, 7.10441712)
+      assertMemoryState(f, 'short-term', 0.93454609, 7.00031098)
     })
     it('memory state[long-term]', () => {
       const f = fsrs({ w, enable_short_term: false })
-      console.debug('memory state[long-term] weight', f.parameters.w)
-      assertMemoryState(f, 'long-term', 48.065163, 7.10441712)
+      assertMemoryState(f, 'long-term', 0.93454609, 7.00031098)
     })
   })
 
@@ -131,7 +127,7 @@ describe('FSRS-5', () => {
     expect(reps).toEqual([1, 1, 1, 1])
     expect(lapses).toEqual([0, 0, 0, 0])
     expect(elapsed_days).toEqual([0, 0, 0, 0])
-    expect(scheduled_days).toEqual([0, 0, 0, 16])
+    expect(scheduled_days).toEqual([0, 0, 0, 25])
     expect(states).toEqual([
       State.Learning,
       State.Learning,
@@ -153,30 +149,24 @@ describe('get retrievability', () => {
   test('return retrievability percentage for review cards', () => {
     const card = createEmptyCard('2023-12-01 04:00:00')
     const sc = fsrs.repeat(card, '2023-12-01 04:05:00')
-    const r = ['100.00%', '100.00%', '100.00%', '90.25%']
-    const r_number = [1, 1, 1, 0.9024733]
+    const r_pct = ['100.00%', '100.00%', '100.00%', '89.98%']
+    const r_num = [1, 1, 1, 0.89982468]
     Grades.forEach((grade, index) => {
-      expect(fsrs.get_retrievability(sc[grade].card, sc[grade].card.due)).toBe(
-        r[index]
-      )
-      expect(
-        fsrs.get_retrievability(sc[grade].card, sc[grade].card.due, false)
-      ).toBe(r_number[index])
+      expect(fsrs.get_retrievability(sc[grade].card, sc[grade].card.due)).toBe(r_pct[index])
+      expect(fsrs.get_retrievability(sc[grade].card, sc[grade].card.due, false)).toBeCloseTo(r_num[index], 5)
     })
   })
 
   test('fake the current system time', () => {
     const card = createEmptyCard('2023-12-01 04:00:00')
     const sc = fsrs.repeat(card, '2023-12-01 04:05:00')
-    const r = ['100.00%', '100.00%', '100.00%', '90.25%']
-    const r_number = [1, 1, 1, 0.9024733]
+    const r_pct = ['100.00%', '100.00%', '100.00%', '89.98%']
+    const r_num = [1, 1, 1, 0.89982468]
     vi.useFakeTimers()
     Grades.forEach((grade, index) => {
       vi.setSystemTime(sc[grade].card.due)
-      expect(fsrs.get_retrievability(sc[grade].card)).toBe(r[index])
-      expect(fsrs.get_retrievability(sc[grade].card, undefined, false)).toBe(
-        r_number[index]
-      )
+      expect(fsrs.get_retrievability(sc[grade].card)).toBe(r_pct[index])
+      expect(fsrs.get_retrievability(sc[grade].card, undefined, false)).toBeCloseTo(r_num[index], 5)
     })
     vi.useRealTimers()
   })

@@ -295,11 +295,11 @@ describe('FSRS reschedule', () => {
         rating: 0,
         state: 2,
         due: new Date(1723510800000 /**2024-08-13T01:00:00.000Z*/),
-        stability: 13.48506225,
-        difficulty: 1,
+        stability: 19.51617913,
+        difficulty: 2.81792857,
         elapsed_days: 1,
         last_elapsed_days: 1,
-        scheduled_days: 13,
+        scheduled_days: 33,
         learning_steps: 0,
         review: new Date(1723597200000 /**2024-08-14T01:00:00.000Z*/),
       } satisfies ReviewLog,
@@ -307,11 +307,11 @@ describe('FSRS reschedule', () => {
 
     const nextItemExpected = {
       card: {
-        due: new Date(1725843600000 /**2024-09-09T01:00:00.000Z*/),
-        stability: 25.33029347,
-        difficulty: 3.27480201,
+        due: new Date(1728522000000 /**2024-10-10T01:00:00.000Z*/),
+        stability: 29.74353112,
+        difficulty: 3.27820722,
         elapsed_days: 1,
-        scheduled_days: 25,
+        scheduled_days: 56,
         reps: 4,
         lapses: 0,
         learning_steps: 0,
@@ -360,8 +360,8 @@ describe('FSRS reschedule', () => {
     const expected = {
       card: {
         due: new Date(1725469200000 /**'2024-09-04T17:00:00.000Z'*/),
-        stability: 13.48506225,
-        difficulty: 1,
+        stability: 19.51617913,
+        difficulty: 2.81792857,
         elapsed_days: 1,
         scheduled_days: 21,
         reps: 3,
@@ -374,27 +374,27 @@ describe('FSRS reschedule', () => {
         rating: Rating.Manual,
         state: State.Review,
         due: new Date(1723510800000 /**2024-08-13T01:00:00.000Z*/),
-        stability: 13.48506225,
-        difficulty: 1,
+        stability: 19.51617913,
+        difficulty: 2.81792857,
         elapsed_days: 1,
         last_elapsed_days: 1,
-        scheduled_days: 13,
+        scheduled_days: 33,
         learning_steps: 0,
         review: new Date(1723597200000 /**'2024-08-14T01:00:00.000Z'*/),
       } satisfies ReviewLog,
     }
 
     const current_card = {
-      due: new Date(1725238800000 /**2024-09-02T01:00:00.000Z*/),
-      stability: 21.79806877,
-      difficulty: 3.2828565,
+      due: new Date(1728090000000 /**'2024-10-05T01:00:00.000Z'*/),
+      stability: 19.51617913,
+      difficulty: 2.81792857,
       elapsed_days: 1,
-      scheduled_days: 2,
-      reps: 5,
+      scheduled_days: 29,
+      reps: 4,
       lapses: 0,
       learning_steps: 0,
       state: State.Review,
-      last_review: new Date(1725584400000 /**'2024-08-15T01:00:00.000Z'*/),
+      last_review: new Date(1725584400000 /**'2024-09-06T01:00:00.000Z'*/),
     }
 
     const { collections: control, reschedule_item } = scheduler.reschedule(
@@ -425,11 +425,11 @@ describe('FSRS reschedule', () => {
 
     const expected = {
       card: {
-        due: new Date(1725670800000 /**2024-09-07T01:00:00.000Z*/),
-        stability: 23.06595495,
-        difficulty: 1,
+        due: new Date(1729904400000 /**2024-10-26T01:00:00.000Z*/),
+        stability: 36.56451123,
+        difficulty: 2.81792857,
         elapsed_days: 1,
-        scheduled_days: 23,
+        scheduled_days: 72,
         reps: 4,
         lapses: 0,
         learning_steps: 0,
@@ -440,11 +440,11 @@ describe('FSRS reschedule', () => {
         rating: Rating.Good,
         state: State.Review,
         due: new Date(1723597200000 /**2024-08-14T01:00:00.000Z*/),
-        stability: 18.37626562,
-        difficulty: 1,
+        stability: 27.77530812,
+        difficulty: 2.81792857,
         elapsed_days: 1,
         last_elapsed_days: 1,
-        scheduled_days: 18,
+        scheduled_days: 51,
         learning_steps: 0,
         review: new Date(1723683600000 /**'2024-08-15T01:00:00.000Z'*/),
       } satisfies ReviewLog,
@@ -540,10 +540,10 @@ describe('FSRS reschedule', () => {
 
     expect(results_short.reschedule_item).not.toBeNull()
     expect(results_short.collections.length).toEqual(4)
-    expect(ivl_history_short).toEqual([0, 2, 16, 53])
-    expect(s_history_short).toEqual([2.3065, 2.3065, 16.18802274, 52.76325584])
+    expect(ivl_history_short).toEqual([0, 3, 17, 47])
+    expect(s_history_short).toEqual([4.1283, 4.1283, 11.96232961, 25.89959555])
     expect(d_history_short).toEqual([
-      2.11810397, 2.11121424, 2.1043314, 2.09745544,
+      4.19458808, 4.18082148, 4.16719255, 4.15369991,
     ])
 
     // switch long-term scheduler
@@ -562,10 +562,10 @@ describe('FSRS reschedule', () => {
     )
     expect(results.reschedule_item).not.toBeNull()
     expect(results.collections.length).toEqual(4)
-    expect(ivl_history_long).toEqual([3, 3, 16, 53])
-    expect(s_history_long).toEqual([2.3065, 2.3065, 16.18802274, 52.76325584])
+    expect(ivl_history_long).toEqual([3, 4, 17, 47])
+    expect(s_history_long).toEqual([4.1283, 4.1283, 11.96232961, 25.89959555])
     expect(d_history_long).toEqual([
-      2.11810397, 2.11121424, 2.1043314, 2.09745544,
+      4.19458808, 4.18082148, 4.16719255, 4.15369991,
     ])
   })
 
@@ -586,16 +586,16 @@ describe('FSRS reschedule', () => {
       })
     }
     const current_card = {
-      due: new Date(1732060800000 /** 2024-11-20T00:00:00.000Z */),
-      stability: 52.44876819,
-      difficulty: 2.11475301,
+      due: new Date('2024-11-14T00:00:00.000Z'),
+      stability: 25.89959555,
+      difficulty: 4.15369991,
       elapsed_days: 11,
-      scheduled_days: 52,
+      scheduled_days: 47,
       reps: 4,
       lapses: 0,
       learning_steps: 0,
       state: State.Review,
-      last_review: new Date(2024, 9, 28, 0, 0, 0),
+      last_review: new Date(2024, 8, 28, 0, 0, 0),
     }
 
     const results_short = scheduler.reschedule(current_card, reviews, {

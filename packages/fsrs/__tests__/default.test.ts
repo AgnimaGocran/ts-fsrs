@@ -3,46 +3,30 @@ import {
   clipParameters,
   createEmptyCard,
   default_w,
-  FSRS5_DEFAULT_DECAY,
   fsrs,
   generatorParameters,
   migrateParameters,
 } from 'ts-fsrs'
 
 describe('default params', () => {
-  it('convert FSRS-4.5 to FSRS-6', () => {
+  it('convert FSRS-4.5 (17 params) to FSRS-7 (35 params)', () => {
     const params = generatorParameters({
       w: [
         0.4, 0.6, 2.4, 5.8, 4.93, 0.94, 0.86, 0.01, 1.49, 0.14, 0.94, 2.18,
         0.05, 0.34, 1.26, 0.29, 2.61,
       ],
     })
-    expect(params.w).toEqual([
-      0.4,
-      0.6,
-      2.4,
-      5.8,
-      6.81,
-      0.44675014,
-      1.36,
-      0.01,
-      1.49,
-      0.14,
-      0.94,
-      2.18,
-      0.05,
-      0.34,
-      1.26,
-      0.29,
-      2.61,
-      0.0,
-      0.0,
-      0.0,
-      FSRS5_DEFAULT_DECAY,
-    ])
+    expect(params.w).toHaveLength(35)
+    // w[4,5,6] are transformed from FSRS-4.5
+    expect(params.w[4]).toBeCloseTo(6.81, 5)
+    expect(params.w[5]).toBeCloseTo(0.44675014, 5)
+    expect(params.w[6]).toBeCloseTo(1.36, 5)
+    // New FSRS-7 params (w[25-34]) filled from defaults
+    expect(params.w[27]).toEqual(default_w[27]) // decay1
+    expect(params.w[34]).toEqual(default_w[34]) // swp2
   })
 
-  it('convert FSRS-5 to FSRS-6', () => {
+  it('convert FSRS-5 (19 params) to FSRS-7 (35 params)', () => {
     const params = generatorParameters({
       w: [
         0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046,
@@ -50,29 +34,23 @@ describe('default params', () => {
         0.51655, 0.6621,
       ],
     })
-    expect(params.w).toEqual([
-      0.40255,
-      1.18385,
-      3.173,
-      15.69105,
-      7.1949,
-      0.5345,
-      1.4604,
-      0.0046,
-      1.54575,
-      0.1192,
-      1.01925,
-      1.9395,
-      0.11,
-      0.29605,
-      2.2698,
-      0.2315,
-      2.9898,
-      0.51655,
-      0.6621,
-      0.0,
-      FSRS5_DEFAULT_DECAY,
-    ])
+    expect(params.w).toHaveLength(35)
+    expect(params.w[27]).toEqual(default_w[27])
+    expect(params.w[34]).toEqual(default_w[34])
+  })
+
+  it('convert FSRS-6 (21 params) to FSRS-7 (35 params)', () => {
+    const fsrs6w = [
+      0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722,
+      0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425,
+      0.0912, 0.0658, 0.1542,
+    ]
+    const params = generatorParameters({ w: fsrs6w })
+    expect(params.w).toHaveLength(35)
+    // First 21 params clipped and kept
+    expect(params.w[0]).toEqual(0.212)
+    // New FSRS-7 params filled from defaults
+    expect(params.w[27]).toEqual(default_w[27])
   })
 
   it('revert to default params', () => {
@@ -107,51 +85,21 @@ describe('default params', () => {
     // undefined parameters
     expect(migrateParameters()).toEqual(default_w)
 
-    // parameters with length 21
-    const params21 = [...default_w]
-    // enable short term = true
-    expect(migrateParameters(params21)).toEqual(params21)
+    // parameters with length 35 (FSRS-7)
+    const params35 = [...default_w]
+    expect(migrateParameters(params35)).toEqual(params35)
 
-    // enable short term = false
-    params21[19] = 0
-    expect(migrateParameters(params21, 0, false)).toEqual(params21)
-
-    // parameters with length 19 (FSRS 5)
-    const params19 = default_w.slice(0, 19)
-    const expected19 = [...params19, 0.0, FSRS5_DEFAULT_DECAY]
-    expect(migrateParameters(params19)).toEqual(expected19)
-
-    // parameters with length 17 (FSRS 4/4.5)
-    const params17 = [
-      0.4, 0.6, 2.4, 5.8, 4.93, 0.94, 0.86, 0.01, 1.49, 0.14, 0.94, 2.18, 0.05,
-      0.34, 1.26, 0.29, 2.61,
+    // parameters with length 21 (FSRS-6) → migrated to 35
+    const params21 = [
+      0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722,
+      0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425,
+      0.0912, 0.0658, 0.1542,
     ]
-    const expected17 = [
-      0.4,
-      0.6,
-      2.4,
-      5.8,
-      6.81, // w[4] = w[5]*2.0+w[4] = 0.94*2.0+4.93 = 1.88+4.93=6.81
-      0.44675014, // w[5] = ln(w[5]*3.0+1)/3.0 = ln(0.94*3.0+1)/3.0 = ln(3.82)/3.0 = 1.34025042 / 3.0 = 0.44675014
-      1.36, // w[6] = w[6]+0.5 = 0.86+0.5=1.36
-      0.01,
-      1.49,
-      0.14,
-      0.94,
-      2.18,
-      0.05,
-      0.34,
-      1.26,
-      0.29,
-      2.61,
-      0.0,
-      0.0,
-      0.0,
-      FSRS5_DEFAULT_DECAY,
-    ]
-    expect(migrateParameters(params17)).toEqual(expected17)
+    const migrated21 = migrateParameters(params21)
+    expect(migrated21).toHaveLength(35)
+    expect(migrated21[27]).toEqual(default_w[27])
 
-    // parameters with invalid length
+    // parameters with invalid length → default
     const invalidParams = [1, 2, 3]
     expect(migrateParameters(invalidParams)).toEqual(default_w)
 
@@ -165,47 +113,13 @@ describe('default params', () => {
     )
   })
 
-  it('if num relearning steps > 1', () => {
+  it('clipParameters enforces ordering constraints w[28]>=w[27] and w[30]>=w[29]', () => {
     const w = [...default_w]
-    w[17] = Number.MAX_VALUE
-    w[18] = Number.MAX_VALUE
-    const params = clipParameters(w, 2)
-    expect(params[17]).toEqual(0.36055143)
-    expect(params[18]).toEqual(0.36055143)
-  })
-
-  it('clip w[11]/w[13]/w[14] before computing w17/w18 ceiling', () => {
-    // w[11] valid range is [0.001, 5.0]; w[13] is [0.001, 0.9]; w[14] is [0.0, 4.0].
-    // If raw values are 0 or negative, log() would yield NaN/-Infinity and
-    // the resulting ceiling would be NaN, leaving w[17]/w[18] uncapped.
-    const w = [...default_w]
-    w[11] = 0
-    w[13] = 0
-    w[14] = 0
-    w[17] = Number.MAX_VALUE
-    w[18] = Number.MAX_VALUE
-    const params = clipParameters(w, 2)
-    expect(Number.isFinite(params[17])).toBe(true)
-    expect(Number.isFinite(params[18])).toBe(true)
-    // Clamped inputs: w11=0.001, w13=0.001, w14=0.0
-    // value = -(ln(0.001) + ln(2^0.001 - 1) + 0) / 2 ~= 7.09, then
-    // clamped to [0, W17_W18_Ceiling=2.0] -> 2.0
-    expect(params[17]).toEqual(2.0)
-    expect(params[18]).toEqual(2.0)
-  })
-
-  it('skip w17/w18 ceiling update when parameters length < 18', () => {
-    // FSRS-4.5 has 17 parameters and no w[17]/w[18]; clip[17]/clip[18] are
-    // undefined after the length-aware view, so the ceiling update must be a no-op.
-    const w17 = [
-      0.4, 0.6, 2.4, 5.8, 4.93, 0.94, 0.86, 0.01, 1.49, 0.14, 0.94, 2.18, 0.05,
-      0.34, 1.26, 0.29, 2.61,
-    ]
-    expect(() => clipParameters(w17, 2)).not.toThrow()
-    const params = clipParameters(w17, 2)
-    expect(params).toHaveLength(17)
-    // Original values are all in-range and should pass through untouched.
-    expect(params).toEqual(w17)
+    w[28] = 0.0  // less than w[27]=0.0723
+    w[30] = 0.0  // less than w[29]=0.5
+    const clipped = clipParameters(w)
+    expect(clipped[28]).toBeGreaterThanOrEqual(clipped[27])
+    expect(clipped[30]).toBeGreaterThanOrEqual(clipped[29])
   })
 })
 

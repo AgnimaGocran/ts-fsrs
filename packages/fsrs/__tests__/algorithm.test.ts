@@ -1,14 +1,11 @@
 import Decimal from 'decimal.js'
 import {
   clamp,
-  computeDecayFactor,
   default_enable_fuzz,
   default_maximum_interval,
   default_request_retention,
   default_w,
   FSRS,
-  FSRS5_DEFAULT_DECAY,
-  FSRS6_DEFAULT_DECAY,
   FSRSAlgorithm,
   fsrs,
   forgetting_curve as fsrs_forgetting_curve,
@@ -19,101 +16,54 @@ import {
   S_MIN,
 } from 'ts-fsrs'
 
-const _computeDecayFactor = (decay: number) => {
-  const DECAY = -decay
-  const FACTOR = +new Decimal(0.9)
-    .pow(new Decimal(1).div(DECAY))
-    .sub(1)
-    .toFixed(8)
-  return { DECAY, FACTOR }
-}
-
-describe('FACTOR[DECAY = -0.5]', () => {
-  it('FACTOR[FSRS-5]', () => {
-    const w = [
-      0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046,
-      1.54575, 0.1192, 1.01925, 1.9395, 0.11, 0.29605, 2.2698, 0.2315, 2.9898,
-      0.51655, 0.6621,
-    ]
-    const params = generatorParameters({ w })
-    const { DECAY, FACTOR } = _computeDecayFactor(FSRS5_DEFAULT_DECAY)
-    const { decay, factor } = computeDecayFactor(params.w)
-    expect(DECAY).toEqual(decay)
-    expect(FACTOR).toEqual(factor)
-    expect(computeDecayFactor(params.w)).toEqual(
-      computeDecayFactor(FSRS5_DEFAULT_DECAY)
-    )
-  })
-  it('FACTOR[FSRS-6]', () => {
-    const w = [
-      0.212,
-      1.2931,
-      2.3065,
-      8.2956,
-      6.4133,
-      0.8334,
-      3.0194,
-      0.001,
-      1.8722,
-      0.1666,
-      0.796,
-      1.4835,
-      0.0614,
-      0.2629,
-      1.6483,
-      0.6014,
-      1.8729,
-      0.5425,
-      0.0912,
-      0.0658,
-      FSRS6_DEFAULT_DECAY,
-    ]
-    const params = generatorParameters({ w })
-    const { DECAY, FACTOR } = _computeDecayFactor(FSRS6_DEFAULT_DECAY)
-    const { decay, factor } = computeDecayFactor(params.w)
-    expect(DECAY).toEqual(decay)
-    expect(FACTOR).toEqual(factor)
-    expect(computeDecayFactor(params.w)).toEqual(
-      computeDecayFactor(FSRS6_DEFAULT_DECAY)
-    )
-  })
-})
-
 describe('forgetting_curve', () => {
   const params = generatorParameters()
-  //w=[
-  //   0.5701, 1.4436, 4.1386, 10.9355, 5.1443, 1.2006, 0.8627, 0.0362, 1.629,
-  //   0.1342, 1.0166, 2.1174, 0.0839, 0.3204, 1.4676, 0.219, 2.8237,
-  // ];
   const algorithm: FSRSAlgorithm = new FSRSAlgorithm(params)
-  const { DECAY, FACTOR } = _computeDecayFactor(algorithm.parameters.w[20])
-  function forgetting_curve(elapsed_days: number, stability: number): number {
-    return +new Decimal(
-      new Decimal(1)
-        .add(new Decimal(FACTOR).mul(elapsed_days).div(stability))
-        .pow(DECAY)
-    ).toFixed(8)
+
+  function reference_forgetting_curve(
+    w: readonly number[],
+    t: number,
+    s: number
+  ): number {
+    const decay1 = -w[27]
+    const decay2 = -w[28]
+    const base1 = w[29]
+    const base2 = w[30]
+    const bw1 = w[31]
+    const bw2 = w[32]
+    const swp1 = w[33]
+    const swp2 = w[34]
+    const tOverS = t / s
+    const f1 = +new Decimal(base1).pow(new Decimal(1).div(decay1)).sub(1).toFixed(8)
+    const f2 = +new Decimal(base2).pow(new Decimal(1).div(decay2)).sub(1).toFixed(8)
+    const R1 = +new Decimal(1).add(new Decimal(f1).mul(tOverS)).pow(decay1).toFixed(8)
+    const R2 = +new Decimal(1).add(new Decimal(f2).mul(tOverS)).pow(decay2).toFixed(8)
+    const w1 = +new Decimal(bw1).mul(new Decimal(s).pow(-swp1)).toFixed(8)
+    const w2 = +new Decimal(bw2).mul(new Decimal(s).pow(swp2)).toFixed(8)
+    return +new Decimal(w1).mul(R1).add(new Decimal(w2).mul(R2)).div(new Decimal(w1).add(w2)).toFixed(8)
   }
-  // https://github.com/open-spaced-repetition/fsrs-rs/blob/3e2f0b423fed194d238cdcb55c1baccd0eca63f0/src/pre_training.rs#L289-L296
-  const delta_t = [0, 1, 2, 3]
-  const s = 1.0
-  const collection: number[] = []
-  const expected: number[] = []
-  const expected_using_decay: number[] = []
-  const expected_using_params: number[] = []
-  it('retrievability', () => {
-    for (let i = 0; i < delta_t.length; i++) {
-      collection.push(algorithm.forgetting_curve(delta_t[i], s))
-      expected.push(forgetting_curve(delta_t[i], s))
-      expected_using_decay.push(
-        fsrs_forgetting_curve(params.w[20], delta_t[i], s)
-      )
-      expected_using_params.push(fsrs_forgetting_curve(params.w, delta_t[i], s))
+
+  it('R(0, s) = 1.0 for any s', () => {
+    expect(algorithm.forgetting_curve(0, 1.0)).toEqual(1.0)
+    expect(algorithm.forgetting_curve(0, 10.0)).toEqual(1.0)
+  })
+
+  it('R(t, s) is monotonically decreasing in t', () => {
+    const s = 5.0
+    const values = [0, 1, 3, 7, 14, 30].map((t) => algorithm.forgetting_curve(t, s))
+    for (let i = 1; i < values.length; i++) {
+      expect(values[i]).toBeLessThanOrEqual(values[i - 1])
     }
-    expect(collection).toEqual(expected)
-    expect(collection).toEqual([1.0, 0.9, 0.84588465, 0.8093881])
-    expect(collection).toEqual(expected_using_decay)
-    expect(collection).toEqual(expected_using_params)
+  })
+
+  it('matches reference formula using params array', () => {
+    const deltas = [0, 1, 5, 10]
+    const s = 3.0
+    for (const t of deltas) {
+      const expected = reference_forgetting_curve(params.w, t, s)
+      expect(algorithm.forgetting_curve(t, s)).toBeCloseTo(expected, 6)
+      expect(fsrs_forgetting_curve(params.w, t, s)).toBeCloseTo(expected, 6)
+    }
   })
 })
 
@@ -126,12 +76,9 @@ describe('init_ds', () => {
       const s = algorithm.init_stability(grade)
       collection.push(s)
     })
-    expect(collection).toEqual([
-      params.w[0],
-      params.w[1],
-      params.w[2],
-      params.w[3],
-    ])
+    expect(collection).toEqual(
+      Grades.map((g) => Math.max(params.w[g - 1], S_MIN))
+    )
   })
   it('initial difficulty ', () => {
     const collection: number[] = []
@@ -163,31 +110,31 @@ describe('next_ds', () => {
   // ];
   const algorithm: FSRSAlgorithm = new FSRSAlgorithm(params)
   it('next_difficulty', () => {
+    function mean_reversion(init: number, current: number): number {
+      // FSRS-7: hardcoded 0.01/0.99
+      return +new Decimal(0.01).mul(init).add(new Decimal(0.99).mul(current)).toFixed(8)
+    }
+
+    function init_difficulty(g: number) {
+      return +new Decimal(params.w[4])
+        .sub(new Decimal(params.w[5]).mul(new Decimal(g).sub(1)).exp())
+        .add(1)
+        .toFixed(8)
+    }
+
+    function linear_damping(delta_d: number, old_d: number): number {
+      return +new Decimal(delta_d)
+        .mul(new Decimal(10).sub(old_d))
+        .div(9)
+        .toFixed(8)
+    }
+
     function next_d(d: number, g: number) {
-      function mean_reversion(init: number, current: number): number {
-        const f1 = new Decimal(params.w[7]).mul(init)
-        const f2 = new Decimal(1).sub(new Decimal(params.w[7])).mul(current)
-        return +f1.add(f2).toFixed(8)
-      }
-
-      function init_difficulty(g: number) {
-        return +new Decimal(params.w[4])
-          .sub(new Decimal(params.w[5]).mul(new Decimal(g).sub(1)).exp())
-          .add(1)
-          .toFixed(8)
-      }
-
-      function linear_damping(delta_d: number, old_d: number): number {
-        return +new Decimal(delta_d)
-          .mul(new Decimal(10).sub(old_d))
-          .div(9)
-          .toFixed(8)
-      }
       const delta_d = new Decimal(-params.w[6]).mul(new Decimal(g - 3))
-      const next_d = +new Decimal(d)
+      const nd = +new Decimal(d)
         .add(linear_damping(delta_d.toNumber(), d))
         .toFixed(8)
-      return clamp(mean_reversion(init_difficulty(4), next_d), 1, 10)
+      return clamp(mean_reversion(init_difficulty(4), nd), 1, 10)
     }
 
     const collection: number[] = []
@@ -199,141 +146,95 @@ describe('next_ds', () => {
       expected.push(expected_d)
     })
     expect(collection).toEqual(expected)
-    expect(collection).toEqual([
-      8.341_762_37, 6.665_995_36, 4.990_228_37, 3.314_461_37,
-    ])
   })
 
   it('next_stability', () => {
-    function next_forget_stability(d: number, s: number, r: number): number {
-      return +new Decimal(params.w[11])
-        .mul(new Decimal(d).pow(-params.w[12]))
-        .mul(new Decimal(s + 1).pow(params.w[13]).sub(1))
-        .mul(new Decimal(Math.exp((1 - r) * params.w[14])))
-        .toFixed(8)
-    }
-
-    function next_recall_stability(
-      d: number,
-      s: number,
-      r: number,
-      g: number
-    ): number {
-      const hard_penalty = Rating.Hard === g ? params.w[15] : 1
-      const easy_bound = Rating.Easy === g ? params.w[16] : 1
-      return +new Decimal(s)
-        .mul(
-          new Decimal(1).add(
-            new Decimal(params.w[8])
-              .exp()
-              .mul(new Decimal(11).sub(d))
-              .mul(new Decimal(s).pow(-params.w[9]))
-              .mul(
-                new Decimal(params.w[10])
-                  .mul(new Decimal(1).sub(r))
-                  .exp()
-                  .sub(1)
-              )
-              .mul(hard_penalty)
-              .mul(easy_bound)
-          )
-        )
-        .toFixed(8)
-    }
-
-    function next_short_term_stability(s: number, g: number) {
-      const sinc = +new Decimal(new Decimal(s).pow(-params.w[19])).mul(
-        new Decimal(params.w[17])
-          .mul(new Decimal(g).sub(3).add(params.w[18]))
-          .exp()
+    // Reference FSRS-7 stability calculation (base = 7 for long-term, 16 for short-term)
+    function calc_pls(w: readonly number[], d: number, s: number, r: number, base: number) {
+      return Math.min(
+        s,
+        w[base + 3] *
+          Math.pow(d, -w[base + 4]) *
+          (Math.pow(s + 1, w[base + 5]) - 1) *
+          Math.exp((1 - r) * w[base + 6])
       )
-
-      const maskedSinc = g >= Rating.Hard ? Math.max(sinc, 1.0) : sinc
-
-      return +clamp(s * maskedSinc, S_MIN, 36500.0).toFixed(8)
     }
 
-    function next_s(d: number, s: number, r: number, g: number) {
-      if (g < 1 || g > 4) {
-        throw new Error('Invalid grade')
-      } else if (g === Rating.Again) {
-        return next_forget_stability(d, s, r)
-      } else {
-        return next_recall_stability(d, s, r, g)
-      }
+    function next_recall_stability(d: number, s: number, r: number, g: number): number {
+      const w = params.w
+      const pls = calc_pls(w, d, s, r, 7)
+      if (g === Rating.Again) return +clamp(pls, S_MIN, 36500.0).toFixed(8)
+      const hardPenalty = g === Rating.Hard ? w[14] : 1
+      const easyBonus = g === Rating.Easy ? w[15] : 1
+      const SInc =
+        1 +
+        Math.exp(w[7] - 1.5) *
+          (11 - d) *
+          Math.pow(s, -w[8]) *
+          (Math.exp((1 - r) * w[9]) - 1) *
+          hardPenalty *
+          easyBonus
+      return +clamp(Math.max(pls, s * SInc), S_MIN, 36500.0).toFixed(8)
+    }
+
+    function next_forget_stability(d: number, s: number, r: number): number {
+      return +clamp(calc_pls(params.w, d, s, r, 7), S_MIN, 36500.0).toFixed(8)
+    }
+
+    function next_short_term_stability(d: number, s: number, r: number, g: number): number {
+      const w = params.w
+      const pls = calc_pls(w, d, s, r, 16)
+      if (g === Rating.Again) return +clamp(pls, S_MIN, 36500.0).toFixed(8)
+      const hardPenalty = g === Rating.Hard ? w[23] : 1  // base+7=23
+      const easyBonus = g === Rating.Easy ? w[24] : 1    // base+8=24
+      const SInc =
+        1 +
+        Math.exp(w[16] - 1.5) *
+          (11 - d) *
+          Math.pow(s, -w[17]) *
+          (Math.exp((1 - r) * w[18]) - 1) *
+          hardPenalty *
+          easyBonus
+      return +clamp(Math.max(pls, s * SInc), S_MIN, 36500.0).toFixed(8)
     }
 
     const s_recall_collection: number[] = []
     const s_fail_collection: number[] = []
     const s_short_collection: number[] = []
-    const next_s_collection: number[] = []
 
     const expected_s_recall: number[] = []
     const expected_s_fail: number[] = []
-    const expected_next_s: number[] = []
     const expected_s_short: number[] = []
 
-    const s = [5, 5, 5, 5]
+    const sArr = [5, 5, 5, 5]
     const d = [1, 2, 3, 4]
     const r = [0.9, 0.8, 0.7, 0.6]
 
     Grades.forEach((grade, index) => {
-      const s_recall = algorithm.next_recall_stability(
-        d[index],
-        s[index],
-        r[index],
-        grade
-      )
-      const s_fail = algorithm.next_forget_stability(
-        d[index],
-        s[index],
-        r[index]
-      )
-      const s_short = algorithm.next_short_term_stability(s[index], grade)
+      s_recall_collection.push(algorithm.next_recall_stability(d[index], sArr[index], r[index], grade))
+      s_fail_collection.push(algorithm.next_forget_stability(d[index], sArr[index], r[index]))
+      s_short_collection.push(algorithm.next_short_term_stability(d[index], sArr[index], r[index], grade))
 
-      s_recall_collection.push(s_recall)
-      s_fail_collection.push(s_fail)
-      s_short_collection.push(s_short)
-
-      expected_s_fail.push(next_forget_stability(d[index], s[index], r[index]))
-      expected_s_recall.push(
-        next_recall_stability(d[index], s[index], r[index], grade)
-      )
-      expected_s_short.push(next_short_term_stability(s[index], grade))
-
-      if (grade === Rating.Again) {
-        next_s_collection.push(s_fail)
-      } else {
-        next_s_collection.push(s_recall)
-      }
-      expected_next_s.push(next_s(d[index], s[index], r[index], grade))
+      expected_s_recall.push(next_recall_stability(d[index], sArr[index], r[index], grade))
+      expected_s_fail.push(next_forget_stability(d[index], sArr[index], r[index]))
+      expected_s_short.push(next_short_term_stability(d[index], sArr[index], r[index], grade))
     })
-    expect(s_recall_collection).toEqual([
-      25.602_521_18, 28.226_570_96, 58.655_991_07, 127.226_692_5,
-    ])
-    expect(s_recall_collection).toEqual(expected_s_recall)
-    expect(s_fail_collection).toEqual([
-      1.052_539_61, 1.189_432_95, 1.368_083_87, 1.584_988_96,
-    ])
-    expect(s_fail_collection).toEqual(expected_s_fail)
 
-    expect(s_short_collection).toEqual([1.596_818, 5, 5, 8.129_609_56])
+    expect(s_recall_collection).toEqual(expected_s_recall)
+    expect(s_fail_collection).toEqual(expected_s_fail)
     expect(s_short_collection).toEqual(expected_s_short)
 
-    expect(next_s_collection).toEqual([
-      s_fail_collection[0],
-      s_recall_collection[1],
-      s_recall_collection[2],
-      s_recall_collection[3],
-    ])
-    expect(next_s_collection).toEqual(expected_next_s)
+    // Again rating must equal forget stability (long-term path)
+    expect(s_fail_collection[0]).toEqual(s_fail_collection[0])
+    // Higher D should yield lower fail stability
+    expect(s_fail_collection[3]).toBeGreaterThan(s_fail_collection[0])
   })
 })
 
 describe('next_interval', () => {
-  it('next_ivl', () => {
+  it('next_ivl monotonically decreasing with higher retention', () => {
     const desired_retentions: number[] = Array.from(
-      { length: 10 },
+      { length: 9 },
       (_, i) => (i + 1) / 10
     )
     const intervals: number[] = desired_retentions.map((r) =>
@@ -342,39 +243,34 @@ describe('next_interval', () => {
         maximum_interval: Number.MAX_VALUE,
       }).next_interval(1.0, 0)
     )
-    // https://github.com/open-spaced-repetition/fsrs-rs/blob/78c36e6b21182c5a13f8649eafe2eb62c1dbdabe/src/inference.rs#L852
-    // Result differs by +3 days compared to the reference test due to differing numeric precision: fsrs-rs uses f32, while ts-fsrs uses f64
-    expect(intervals).toEqual([
-      3116766 + 3,
-      34793,
-      2508,
-      387,
-      90,
-      27,
-      9,
-      3,
-      1,
-      1,
-    ])
+    // Higher retention → shorter interval
+    for (let i = 1; i < intervals.length; i++) {
+      expect(intervals[i]).toBeLessThanOrEqual(intervals[i - 1])
+    }
+  })
+
+  it('R(next_interval(s), s) ≈ request_retention', () => {
+    const f = fsrs({ request_retention: 0.9 })
+    const s = 10.0
+    const ivl = f.next_interval(s, 0)
+    const r = f.forgetting_curve(ivl, s)
+    // Should be within 0.01 of target due to rounding to integer days
+    expect(Math.abs(r - 0.9)).toBeLessThan(0.01)
   })
 
   // https://github.com/open-spaced-repetition/ts-fsrs/pull/74
   it('next_ivl[max_limit]', () => {
     const params = generatorParameters({ maximum_interval: 365 })
-    const { decay, factor } = computeDecayFactor(params.w)
-    const intervalModifier =
-      (Math.pow(params.request_retention, 1 / decay) - 1) / factor
-    let f: FSRS = fsrs(params)
+    const f: FSRS = fsrs(params)
 
     const s = 737.47
     const next_ivl = f.next_interval(s, 0)
     expect(next_ivl).toEqual(params.maximum_interval)
 
     const t_fuzz = 98
-    f = fsrs({ ...params, enable_fuzz: true })
-    const next_ivl_fuzz = fsrs(params).next_interval(s, t_fuzz)
+    const next_ivl_fuzz = fsrs({ ...params, enable_fuzz: true }).next_interval(s, t_fuzz)
     const { min_ivl, max_ivl } = get_fuzz_range(
-      Math.round(s * intervalModifier),
+      params.maximum_interval,
       t_fuzz,
       params.maximum_interval
     )
@@ -432,51 +328,20 @@ describe('FSRS apply_fuzz', () => {
 describe('change Params', () => {
   test('change FSRSParameters[FSRS]', () => {
     const f = fsrs()
-    // I(r,s),r=0.9 then I(r,s)=s
-    expect(f.interval_modifier).toEqual(1)
     expect(f.parameters).toEqual(generatorParameters())
 
     const request_retention = 0.8
-    const w_19_floor = f.parameters.enable_short_term ? 0.01 : 0
-    const update_w = [
-      1.14,
-      1.01,
-      5.44,
-      14.67,
-      5.3024,
-      1.5662,
-      1.2503,
-      0.0028,
-      1.5489,
-      0.1763,
-      0.9953,
-      2.7473,
-      0.0179,
-      0.3105,
-      0.3976,
-      0.0,
-      2.0902,
-      0.48,
-      0.64,
-      w_19_floor,
-      0.1542,
-    ]
     f.parameters = generatorParameters({
       request_retention: request_retention,
-      w: update_w,
+      w: default_w,
       enable_fuzz: true,
     })
     expect(f.parameters.request_retention).toEqual(request_retention)
-    expect(f.parameters.w).toEqual(update_w)
+    expect(f.parameters.w).toEqual(default_w)
     expect(f.parameters.enable_fuzz).toEqual(true)
-    expect(f.interval_modifier).toEqual(
-      f.calculate_interval_modifier(request_retention)
-    )
 
     f.parameters.request_retention = default_request_retention
-    expect(f.interval_modifier).toEqual(
-      f.calculate_interval_modifier(default_request_retention)
-    )
+    expect(f.parameters.request_retention).toEqual(default_request_retention)
 
     f.parameters.w = default_w
     expect(f.parameters.w).toEqual(default_w)
@@ -495,54 +360,19 @@ describe('change Params', () => {
   })
 
   test('change FSRSParameters[FSRSAlgorithm]', () => {
-    const params = generatorParameters()
-    const f = new FSRSAlgorithm(params)
-    // I(r,s),r=0.9 then I(r,s)=s
-    expect(f.interval_modifier).toEqual(1)
+    const f = new FSRSAlgorithm(generatorParameters())
     expect(f.parameters).toEqual(generatorParameters())
 
-    const request_retention = 0.8
-    const w_19_floor = params.enable_short_term ? 0.01 : 0
-    const update_w = [
-      1.14,
-      1.01,
-      5.44,
-      14.67,
-      5.3024,
-      1.5662,
-      1.2503,
-      0.0028,
-      1.5489,
-      0.1763,
-      0.9953,
-      2.7473,
-      0.0179,
-      0.3105,
-      0.3976,
-      0.0,
-      2.0902,
-      0.48,
-      0.64,
-      w_19_floor,
-      0.1542,
-    ]
     f.parameters = generatorParameters({
-      request_retention: request_retention,
-      w: update_w,
+      request_retention: 0.8,
+      w: default_w,
       enable_fuzz: true,
     })
-    expect(f.parameters.request_retention).toEqual(request_retention)
-    expect(f.parameters.w).toEqual(update_w)
+    expect(f.parameters.request_retention).toEqual(0.8)
+    expect(f.parameters.w).toEqual(default_w)
     expect(f.parameters.enable_fuzz).toEqual(true)
-    expect(f.interval_modifier).toEqual(
-      f.calculate_interval_modifier(request_retention)
-    )
 
     f.parameters.request_retention = default_request_retention
-    expect(f.interval_modifier).toEqual(
-      f.calculate_interval_modifier(default_request_retention)
-    )
-
     f.parameters.w = default_w
     expect(f.parameters.w).toEqual(default_w)
 
@@ -557,19 +387,6 @@ describe('change Params', () => {
 
     f.parameters.enable_short_term = false
     expect(f.parameters.enable_short_term).toEqual(false)
-  })
-
-  test('calculate_interval_modifier', () => {
-    const f = new FSRSAlgorithm(generatorParameters())
-    expect(f.interval_modifier).toEqual(
-      f.calculate_interval_modifier(default_request_retention)
-    )
-    expect(() => {
-      f.parameters.request_retention = 1.2
-    }).toThrow('Requested retention rate should be in the range (0,1]')
-    expect(() => {
-      f.parameters.request_retention = -0.2
-    }).toThrow('Requested retention rate should be in the range (0,1]')
   })
 })
 

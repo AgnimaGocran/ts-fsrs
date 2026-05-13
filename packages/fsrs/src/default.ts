@@ -7,44 +7,24 @@ import {
   default_relearning_steps,
   default_request_retention,
   default_w,
-  FSRS5_DEFAULT_DECAY,
-  W17_W18_Ceiling,
 } from './constant'
 import { TypeConvert } from './convert'
-import { clamp, roundTo } from './help'
+import { clamp } from './help'
 import { type Card, type DateInput, type FSRSParameters, State } from './models'
 
 export const clipParameters = (
   parameters: number[],
-  numRelearningSteps: number,
-  enableShortTerm: boolean = default_enable_short_term
-) => {
-  const clip = CLAMP_PARAMETERS(W17_W18_Ceiling, enableShortTerm).slice(
-    0,
-    parameters.length
-  )
-  if (Math.max(0, numRelearningSteps) > 1) {
-    // PLS = w11 * D ^ -w12 * [(S + 1) ^ w13 - 1] * e ^ (w14 * (1 - R))
-    // PLS * e ^ (num_relearning_steps * w17 * w18) should be <= S
-    // Given D = 1, R = 0.7, S = 1, PLS is equal to w11 * (2 ^ w13 - 1) * e ^ (w14 * 0.3)
-    // So num_relearning_steps * w17 * w18 + ln(w11) + ln(2 ^ w13 - 1) + w14 * 0.3 should be <= ln(1)
-    // => num_relearning_steps * w17 * w18 <= - ln(w11) - ln(2 ^ w13 - 1) - w14 * 0.3
-    // => w17 * w18 <= -[ln(w11) + ln(2 ^ w13 - 1) + w14 * 0.3] / num_relearning_steps
-    // Clamp w11/w13/w14 first so log() never receives <= 0 (otherwise NaN/-Infinity)
-    const w11 = clamp(parameters[11] || 0, clip[11][0], clip[11][1])
-    const w13 = clamp(parameters[13] || 0, clip[13][0], clip[13][1])
-    const w14 = clamp(parameters[14] || 0, clip[14][0], clip[14][1])
-    const value =
-      -(Math.log(w11) + Math.log(Math.pow(2.0, w13) - 1.0) + w14 * 0.3) /
-      numRelearningSteps
-
-    const w17_w18_ceiling = clamp(roundTo(value, 8), 0.01, W17_W18_Ceiling)
-    if (clip[17]) clip[17] = [clip[17][0], w17_w18_ceiling]
-    if (clip[18]) clip[18] = [clip[18][0], w17_w18_ceiling]
-  }
-  return clip.map(([min, max], index) =>
+  _numRelearningSteps?: number,
+  _enableShortTerm?: boolean
+): number[] => {
+  const clip = CLAMP_PARAMETERS.slice(0, parameters.length)
+  const result = clip.map(([min, max], index) =>
     clamp(parameters[index] || 0, min, max)
   )
+  // Enforce ordering constraints for the forgetting curve parameters
+  if (result.length > 28 && result[28] < result[27]) result[28] = result[27]
+  if (result.length > 30 && result[30] < result[29]) result[30] = result[29]
+  return result
 }
 
 /**
@@ -64,9 +44,9 @@ export const checkParameters = (parameters: number[] | readonly number[]) => {
   )
   if (invalid !== undefined) {
     throw Error(`Non-finite or NaN value in parameters ${parameters}`)
-  } else if (![17, 19, 21].includes(parameters.length)) {
+  } else if (![17, 19, 21, 35].includes(parameters.length)) {
     throw Error(
-      `Invalid parameter length: ${parameters.length}. Must be 17, 19 or 21 for FSRSv4, 5 and 6 respectively.`
+      `Invalid parameter length: ${parameters.length}. Must be 17, 19, 21 or 35 for FSRSv4, 5, 6 or 7 respectively.`
     )
   }
   return parameters
@@ -81,30 +61,32 @@ export const migrateParameters = (
     return [...default_w]
   }
   switch (parameters.length) {
-    case 21:
-      return clipParameters(
-        Array.from(parameters),
-        numRelearningSteps,
-        enableShortTerm
-      )
+    case 35:
+      return clipParameters(Array.from(parameters), numRelearningSteps, enableShortTerm)
+    case 21: {
+      console.debug('[FSRS-7]auto fill w from 21 to 35 length')
+      const w21 = clipParameters(Array.from(parameters), numRelearningSteps, enableShortTerm)
+      // Append FSRS-7 specific defaults: transition (w25-w26) + forgetting curve (w27-w34)
+      return w21.concat([...default_w].slice(21))
+    }
     case 19:
-      console.debug('[FSRS-6]auto fill w from 19 to 21 length')
+      console.debug('[FSRS-7]auto fill w from 19 to 35 length')
       return clipParameters(
-        Array.from(parameters),
-        numRelearningSteps,
-        enableShortTerm
-      ).concat([0.0, FSRS5_DEFAULT_DECAY])
-    case 17: {
-      const w = clipParameters(
-        Array.from(parameters),
+        Array.from(parameters).concat([...default_w].slice(19)),
         numRelearningSteps,
         enableShortTerm
       )
+    case 17: {
+      const w = Array.from(parameters)
       w[4] = +(w[5] * 2.0 + w[4]).toFixed(8)
       w[5] = +(Math.log(w[5] * 3.0 + 1.0) / 3.0).toFixed(8)
       w[6] = +(w[6] + 0.5).toFixed(8)
-      console.debug('[FSRS-6]auto fill w from 17 to 21 length')
-      return w.concat([0.0, 0.0, 0.0, FSRS5_DEFAULT_DECAY])
+      console.debug('[FSRS-7]auto fill w from 17 to 35 length')
+      return clipParameters(
+        w.concat([...default_w].slice(17)),
+        numRelearningSteps,
+        enableShortTerm
+      )
     }
     default:
       // To throw use "checkParameters"
